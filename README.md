@@ -14,7 +14,7 @@
 
 **Air-gapped, 100% offline Persian & English voice typing over Gboard on stock Android — powered by [TinyASR](https://github.com/dkaraush/tinyasr).**
 
-[**Download Latest Offline APK (`arm64-v8a`, ~79 MB)**](https://github.com/crisdadario69-collab/VoiceGboard/releases/download/latest/VoiceGboard-arm64-offline.apk) · [**Installation Guide**](#installation--setup) · [**Architecture**](#architecture)
+[**Download Latest Offline APK (`arm64-v8a`, ~40 MB)**](https://github.com/crisdadario69-collab/VoiceGboard/releases/download/latest/VoiceGboard-arm64-offline.apk) · [**Installation Guide**](#installation--setup) · [**Architecture**](#architecture)
 
 </div>
 
@@ -37,7 +37,7 @@ On stock Android, **Gboard hardcodes its built-in microphone button** to Google'
   <img src="docs/images/app-showcase.jpg" alt="VoiceGboard 3-step offline dictation workflow over Gboard" width="100%" />
 </div>
 
-1. **Air-Gapped Setup & Settings** — All 5 neural models are bundled inside the APK and unpacked once to private app storage. No internet is required even on first launch.
+1. **Air-Gapped Setup & Settings** — TinyASR Persian v2 (`fa.tzf`), Silero VAD, and TinyPar are bundled inside the ~40 MB R8-shrunk APK and unpacked once on first launch—zero internet required.
 2. **Live Offline Streaming Over Gboard** — Tap the floating mic bubble to stream real-time captions in a compact dark RTL/LTR pill above your app, with a 1-tap `FA+EN` / `EN` / `AUTO` language chip, live audio meter, and configurable silence auto-stop (`0.8s` – `5.0s`).
 3. **Refined 2nd-Pass Text Insertion** — On stop (manual or silence auto-stop), TinyASR runs a full-context beam-search 2nd pass (`beam=4`) with punctuation & ZWNJ preservation and splices the result right at your cursor via Accessibility (with sensitive-clipboard `ACTION_PASTE` and copy fallbacks for apps that block direct editing).
 
@@ -45,11 +45,8 @@ On stock Android, **Gboard hardcodes its built-in microphone button** to Google'
 
 ## Key Features
 
-- **Native Mixed Persian + English Default (`FA+EN`)**: Uses TinyASR's latest **Persian v2 (`fa.tzf`)** Zapformer model—preserves Persian ZWNJ half-spaces (`می‌خواهم`), understands colloquial spoken Persian, and supports **native English code-switching** inside Persian sentences.
-- **3 Instant Language Modes** *(1-tap switch directly on the floating pill)*:
-  - **`FA+EN` (Default)**: Persian v2 + mixed English words with zero latency.
-  - **`EN`**: Dedicated English model (`en-ru-uk.tzf`, 7.8% FLEURS WER).
-  - **`AUTO`**: Streams immediately while recording, then runs **TinyLID** spoken language identification—if pure English is detected (`p >= 0.72`), automatically re-decodes the full utterance with the dedicated English model.
+- **Native Mixed Persian + English (`FA+EN`)**: Uses TinyASR's latest **Persian v2 (`fa.tzf`)** Zapformer model—preserves Persian ZWNJ half-spaces (`می‌خواهم`), understands colloquial spoken Persian, and supports **native English code-switching** inside Persian sentences without switching modes.
+- **Lean APK (~40 MB)**: Bundles only `fa.tzf` + Silero VAD + TinyPar with R8 code & resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`)—nearly half the size of multi-model bundles.
 - **True Air-Gapped Privacy**: Zero network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` are all absent and verified in CI + at runtime), no cloud/device backups, no transcript logging, and `EXTRA_IS_SENSITIVE` clipboard protection.
 - **Built for Android 8–15 Stability**: Uses `TYPE_ACCESSIBILITY_OVERLAY` with proper Android 11–15 `WindowContext` / `currentWindowMetrics`, lazy model loading (~0.25s from disk), and automatic model unloading after 3 minutes idle so background RAM stays minimal (~15 MB).
 - **Big-Core ARM64 Performance**: Cross-compiled Rust static library (`libtinyasr.a`) linked via JNI with Android `cpu_capacity` big-core thread affinity pinning (`NEON` / `dotprod` / `i8mm` SIMD) and 16 KB page-size alignment for Android 15+ devices.
@@ -62,10 +59,8 @@ All models are Apache-2.0 licensed from [`dkaraush/tinyasr`](https://github.com/
 
 | Model File | Role | Compressed Size | Highlights |
 | :--- | :--- | :---: | :--- |
-| `fa.tzf` | **Persian v2 + Mixed English** (Default) | ~34 MiB | Zapformer INT4, ZWNJ-preserving, colloquial Persian, native English code-switching (5.5% FLEURS WER / 1.9% CER) |
-| `en-ru-uk.tzf` | **Dedicated English** (`EN` / `AUTO`) | ~32 MiB | Zipformer INT4 full-context beam search (7.8% FLEURS WER / 3.4% CER) |
-| `tinylid.bin` | **Spoken Language ID** (`AUTO` mode) | ~3.7 MiB | 4-bit Whisper-tiny encoder, VAD-filtered `fa` vs `en` detection |
-| `silero_vad.onnx` | **Voice Activity Detection** | ~1.8 MiB | Speech segmentation, end-of-turn detection & LID filtering |
+| `fa.tzf` | **Persian v2 + Mixed English** | ~34 MiB | Zapformer INT4, ZWNJ-preserving, colloquial Persian, native English code-switching (5.5% FLEURS WER / 1.9% CER) |
+| `silero_vad.onnx` | **Voice Activity Detection** | ~1.8 MiB | Speech segmentation & end-of-turn detection |
 | `tinypar.tpar` | **Paragraph & Line Formatting** | ~0.7 MiB | Automatic line/paragraph breaks for longer dictations |
 
 ---
@@ -93,6 +88,11 @@ Download the latest signed, air-gapped APK directly on your Android phone:
 > **[`VoiceGboard-arm64-offline.apk`](https://github.com/crisdadario69-collab/VoiceGboard/releases/download/latest/VoiceGboard-arm64-offline.apk)**
 
 Open the downloaded `.apk` to install (enable *"Install unknown apps"* for your browser/file manager if prompted).
+
+> [!TIP]
+> **Play Protect Blocking Install or Updates:**
+> - **First-time sideload warning:** Because VoiceGboard is sideloaded (not on Google Play) and uses Accessibility + Microphone, Google Play Protect may display *"Unsafe app blocked"* or *"Blocked by Play Protect"*. Tap **More details → Install anyway** (or **Scan app** first). If no *"Install anyway"* button appears, open **Play Store → Profile icon → Play Protect → ⚙ Settings**, temporarily turn off **Scan apps with Play Protect**, install the APK, and turn Play Protect back **ON**.
+> - **Updating cleanly in place:** Starting with **v1.2.0**, all GitHub Releases are signed with the same persistent release certificate (v1+v2+v3), so future updates install directly over the previous version without losing settings or Accessibility permission. *(If upgrading from v1.0/v1.1 debug-signed builds, uninstall the old version once before installing v1.2.0.)*
 
 ### 2. Grant Permissions
 Open **VoiceGboard**—on first launch it unpacks the bundled models (~3–5 seconds, 100% offline). Then grant:

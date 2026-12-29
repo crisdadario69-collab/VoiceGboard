@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
-import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -18,7 +17,6 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import com.voicegboard.tinyasr.LangMode
 import com.voicegboard.tinyasr.Prefs
 import com.voicegboard.tinyasr.R
 import com.voicegboard.tinyasr.VoiceGboardApp
@@ -41,8 +39,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvMicStatus: TextView
     private lateinit var btnGrantMic: Button
-    private lateinit var tvOverlayStatus: TextView
-    private lateinit var btnGrantOverlay: Button
     private lateinit var tvAccessibilityStatus: TextView
     private lateinit var btnGrantAccessibility: Button
     private lateinit var rowNotifications: View
@@ -67,8 +63,6 @@ class MainActivity : AppCompatActivity() {
 
         tvMicStatus = findViewById(R.id.tvMicStatus)
         btnGrantMic = findViewById(R.id.btnGrantMic)
-        tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
-        btnGrantOverlay = findViewById(R.id.btnGrantOverlay)
         tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
         btnGrantAccessibility = findViewById(R.id.btnGrantAccessibility)
         rowNotifications = findViewById(R.id.rowNotifications)
@@ -81,14 +75,6 @@ class MainActivity : AppCompatActivity() {
 
         btnGrantMic.setOnClickListener {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-
-        btnGrantOverlay.setOnClickListener {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
         }
 
         btnGrantAccessibility.setOnClickListener {
@@ -175,20 +161,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupPreferencesUi() {
         val prefs = app.prefs
-        val rg = findViewById<RadioGroup>(R.id.rgLangMode)
-        when (prefs.langMode) {
-            LangMode.MIXED_FA_EN -> rg.check(R.id.rbMixed)
-            LangMode.ENGLISH -> rg.check(R.id.rbEnglish)
-            LangMode.AUTO -> rg.check(R.id.rbAuto)
-        }
-        rg.setOnCheckedChangeListener { _, checkedId ->
-            prefs.langMode = when (checkedId) {
-                R.id.rbEnglish -> LangMode.ENGLISH
-                R.id.rbAuto -> LangMode.AUTO
-                else -> LangMode.MIXED_FA_EN
-            }
-            VoiceAccessibilityService.instance?.refreshOverlaySettings()
-        }
 
         val swAlways = findViewById<Switch>(R.id.swAlwaysShow)
         swAlways.isChecked = prefs.alwaysShowBubble
@@ -248,18 +220,22 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             if (app.modelManager.areModelsReady()) {
                 pbModelExtract.visibility = View.GONE
-                tvModelStatus.text = "Ready (Persian v2 FA+EN, English, Silero VAD, TinyLID) — 100% offline"
+                tvModelStatus.text = "Ready (Persian v2 FA+EN + Silero VAD + TinyPar) — 100% offline"
                 tvModelStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_success))
                 return@launch
             }
 
             pbModelExtract.visibility = View.VISIBLE
+            pbModelExtract.progress = 0
             try {
-                app.modelManager.ensureExtracted { status ->
-                    runOnUiThread { tvModelStatus.text = status }
+                app.modelManager.ensureExtracted { pct, status ->
+                    runOnUiThread {
+                        pbModelExtract.progress = pct
+                        tvModelStatus.text = status
+                    }
                 }
                 pbModelExtract.visibility = View.GONE
-                tvModelStatus.text = "Ready (Persian v2 FA+EN, English, Silero VAD, TinyLID) — 100% offline"
+                tvModelStatus.text = "Ready (Persian v2 FA+EN + Silero VAD + TinyPar) — 100% offline"
                 tvModelStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_success))
             } catch (e: Exception) {
                 pbModelExtract.visibility = View.GONE
@@ -276,9 +252,6 @@ class MainActivity : AppCompatActivity() {
 
         val hasAcc = VoiceAccessibilityService.isRunning()
         setRowStatus(tvAccessibilityStatus, btnGrantAccessibility, "Accessibility Service", hasAcc, "Enable")
-
-        val hasOverlay = Settings.canDrawOverlays(this)
-        setRowStatus(tvOverlayStatus, btnGrantOverlay, "Overlay Fallback (Optional)", hasOverlay, "Enable")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val hasNotif = ContextCompat.checkSelfPermission(

@@ -87,7 +87,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:indeterminate="true" />
+                android:indeterminate="false"
+                android:max="100"
+                android:progress="0" />
         </LinearLayout>
 
         <!-- Permissions card -->
@@ -145,28 +147,6 @@
                     android:textSize="14sp" />
                 <Button
                     android:id="@+id/btnGrantAccessibility"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:text="Enable"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-                <TextView
-                    android:id="@+id/tvOverlayStatus"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Overlay Fallback (Optional, draw over apps)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
-                <Button
-                    android:id="@+id/btnGrantOverlay"
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"
                     android:text="Enable"
@@ -237,6 +217,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:lineSpacingExtra="2dp"
+                android:text="• Play Protect blocks install or update:\n  Because VoiceGboard is sideloaded and uses Accessibility + Mic, Play Protect may warn on first install. Tap &quot;More details → Install anyway&quot; (or temporarily pause &quot;Scan apps with Play Protect&quot; in Play Store → Profile → Play Protect → ⚙, install, then re-enable). From v1.2+ all APKs share a persistent release signing key so future updates install cleanly in place; if upgrading from v1.0/v1.1, uninstall the old version once first."
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:lineSpacingExtra="2dp"
                 android:text="• Gboard mic tip:\n  Hide Gboard's online mic in Gboard Settings → Voice typing → Use voice typing (Off), then drag VoiceGboard's floating mic into that corner."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
@@ -284,51 +273,11 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="Default Language Mode"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <RadioGroup
-                android:id="@+id/rgLangMode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="vertical">
-
-                <RadioButton
-                    android:id="@+id/rbMixed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Mixed FA + EN (Default — Persian v2 + English words)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <RadioButton
-                    android:id="@+id/rbEnglish"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="English Only (Dedicated EN model)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <RadioButton
-                    android:id="@+id/rbAuto"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Auto Detect FA / EN (TinyLID — re-decodes pure English)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-            </RadioGroup>
-
             <Switch
                 android:id="@+id/swAlwaysShow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:text="Always show floating mic (otherwise auto-shows with keyboard)"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />

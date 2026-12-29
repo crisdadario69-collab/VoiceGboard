@@ -13,28 +13,24 @@ import java.util.zip.GZIPInputStream
 
 data class ModelFiles(
     val faModel: File,
-    val enModel: File,
     val vadModel: File,
-    val lidModel: File,
     val paraModel: File
 )
 
 class ModelManager(private val context: Context) {
     private val extractMutex = Mutex()
-    private val modelsDir: File = File(context.filesDir, "tinyasr_models_v1")
+    private val modelsDir: File = File(context.filesDir, "tinyasr_models_fa_v2")
 
-    private val modelNames = listOf(
+    private val bundledModels = listOf(
         "fa.tzf",
-        "en-ru-uk.tzf",
         "silero_vad.onnx",
-        "tinylid.bin",
         "tinypar.tpar"
     )
 
     fun areModelsReady(): Boolean {
-        val marker = File(modelsDir, ".ready_v1")
+        val marker = File(modelsDir, ".ready_v2")
         if (!marker.exists()) return false
-        return modelNames.all { dst ->
+        return bundledModels.all { dst ->
             val f = File(modelsDir, dst)
             f.exists() && f.length() > 0
         }
@@ -42,15 +38,11 @@ class ModelManager(private val context: Context) {
 
     fun getModelFiles(): ModelFiles = ModelFiles(
         faModel = File(modelsDir, "fa.tzf"),
-        enModel = File(modelsDir, "en-ru-uk.tzf"),
         vadModel = File(modelsDir, "silero_vad.onnx"),
-        lidModel = File(modelsDir, "tinylid.bin"),
         paraModel = File(modelsDir, "tinypar.tpar")
     )
 
     private fun openModelAsset(name: String): InputStream {
-        // Android aapt2 strips ".gz" and decompresses .gz assets automatically;
-        // support both uncompressed and gzipped asset names transparently.
         val rawStream = try {
             context.assets.open("models/$name")
         } catch (_: Exception) {
@@ -64,39 +56,49 @@ class ModelManager(private val context: Context) {
         return if (isGzip) GZIPInputStream(pb, 64 * 1024) else pb
     }
 
-    suspend fun ensureExtracted(onProgress: ((String) -> Unit)? = null): ModelFiles =
-        withContext(Dispatchers.IO) {
-            extractMutex.withLock {
-                if (areModelsReady()) {
-                    return@withLock getModelFiles()
-                }
-                modelsDir.mkdirs()
-                val buf = ByteArray(64 * 1024)
-                for ((index, name) in modelNames.withIndex()) {
-                    val target = File(modelsDir, name)
-                    if (target.exists() && target.length() > 0) continue
-
-                    onProgress?.invoke("Preparing $name (${index + 1}/${modelNames.size})...")
-                    val tmp = File(modelsDir, "$name.tmp")
-                    openModelAsset(name).use { input ->
-                        FileOutputStream(tmp).use { out ->
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                out.write(buf, 0, n)
-                            }
-                            out.flush()
-                        }
-                    }
-                    if (target.exists()) target.delete()
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
-                    }
-                }
-                File(modelsDir, ".ready_v1").writeText("ok")
-                onProgress?.invoke("Offline models ready")
-                getModelFiles()
+    suspend fun ensureExtracted(
+        onProgress: ((percent: Int, message: String) -> Unit)? = null
+    ): ModelFiles = withContext(Dispatchers.IO) {
+        extractMutex.withLock {
+            if (areModelsReady()) {
+                return@withLock getModelFiles()
             }
+
+            // Reclaim disk space from older versions if present
+            listOf("tinyasr_models_v1", "tinyasr_models_v2").forEach { oldName ->
+                val oldDir = File(context.filesDir, oldName)
+                if (oldDir.exists()) oldDir.deleteRecursively()
+            }
+
+            modelsDir.mkdirs()
+            val buf = ByteArray(64 * 1024)
+            for ((index, name) in bundledModels.withIndex()) {
+                val target = File(modelsDir, name)
+                if (target.exists() && target.length() > 0) continue
+
+                val pct = (index * 100) / bundledModels.size
+                onProgress?.invoke(pct, "Preparing $name (${index + 1}/${bundledModels.size})...")
+                val tmp = File(modelsDir, "$name.tmp")
+                openModelAsset(name).use { input ->
+                    FileOutputStream(tmp).use { out ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                    }
+                }
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+            }
+
+            File(modelsDir, ".ready_v2").writeText("ok")
+            onProgress?.invoke(100, "Offline Persian (FA+EN) model ready")
+            getModelFiles()
         }
+    }
 }

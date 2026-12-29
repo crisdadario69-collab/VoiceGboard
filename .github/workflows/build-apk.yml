@@ -32,7 +32,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Cache TinyASR ARM64 staticlib and offline FA/EN models
+      - name: Cache TinyASR ARM64 staticlib and Persian v2 model
         id: tinyasr-cache
         uses: actions/cache@v4
         with:
@@ -40,7 +40,7 @@ jobs:
             app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
             third_party/tinyasr/include
             app/src/main/assets/models
-          key: tinyasr-arm64-v1-${{ env.TINYASR_COMMIT }}
+          key: tinyasr-arm64-fa-v3-${{ env.TINYASR_COMMIT }}
 
       - name: Set up Rust stable + ARM64 Android target (cache miss only)
         if: steps.tinyasr-cache.outputs.cache-hit != 'true'
@@ -48,7 +48,7 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Fetch TinyASR & cross-compile libtinyasr.a (cache miss only)
+      - name: Fetch TinyASR, Persian v2 model, & compile libtinyasr.a (cache miss only)
         if: steps.tinyasr-cache.outputs.cache-hit != 'true'
         run: |
           chmod +x scripts/fetch_tinyasr.sh
@@ -90,27 +90,42 @@ jobs:
       - name: Set up Gradle with build & dependency caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build release APK
+      - name: Build release APK (R8 shrunk + persistent release signature)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          KS_FILE="$RUNNER_TEMP/voicegboard-release.p12"
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
+            export RELEASE_KEYSTORE_PATH="$KS_FILE"
+          fi
+          trap 'rm -f "$KS_FILE"' EXIT
+
           ./gradlew assembleRelease \
             -PndkVersionOverride="${{ steps.android-sdk.outputs.ndk_version }}" \
             --no-daemon --build-cache --parallel -x lintVitalRelease
 
-      - name: Verify APK signature, offline permissions, and contents
+      - name: Verify APK signature, air-gap permissions, and compressed contents
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           mkdir -p dist
           cp "$APK" dist/VoiceGboard-arm64-offline.apk
           ls -lh dist/VoiceGboard-arm64-offline.apk
 
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/VoiceGboard-arm64-offline.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/VoiceGboard-arm64-offline.apk
 
+          echo "=== APK Permissions ==="
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk
           if "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE)"; then
             echo "ERROR: Network permissions must NOT be present in air-gapped build!"
             exit 1
           fi
 
+          echo "=== Native libs & bundled models ==="
           unzip -l dist/VoiceGboard-arm64-offline.apk | grep -E 'libtinyasr_jni\.so|assets/models/'
 
       - name: Publish / update public GitHub Release
@@ -123,5 +138,5 @@ jobs:
           else
             gh release create "$TAG" dist/VoiceGboard-arm64-offline.apk \
               --title "VoiceGboard Offline (Persian + English TinyASR)" \
-              --notes "100% offline Android APK (arm64-v8a) with bundled TinyASR Persian v2 (FA+EN mixed), English, Silero VAD, TinyLID, and TinyPar models. Zero internet permission."
+              --notes "Lean air-gapped Android APK (arm64-v8a, ~40 MB) bundling TinyASR Persian v2 (mixed FA+EN code-switching), Silero VAD, and TinyPar. Signed with persistent release key. Zero network permissions."
           fi

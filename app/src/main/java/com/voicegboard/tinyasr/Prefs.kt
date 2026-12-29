@@ -3,30 +3,9 @@ package com.voicegboard.tinyasr
 import android.content.Context
 import android.content.SharedPreferences
 
-enum class LangMode(val key: String, val chipLabel: String, val badgeLabel: String) {
-    MIXED_FA_EN("mixed", "FA+EN", "FA"),
-    ENGLISH("en", "EN", "EN"),
-    AUTO("auto", "AUTO", "AU");
-
-    fun next(): LangMode = when (this) {
-        MIXED_FA_EN -> ENGLISH
-        ENGLISH -> AUTO
-        AUTO -> MIXED_FA_EN
-    }
-
-    companion object {
-        fun fromKey(key: String?): LangMode =
-            entries.firstOrNull { it.key == key } ?: MIXED_FA_EN
-    }
-}
-
 class Prefs(context: Context) {
     private val sp: SharedPreferences =
         context.getSharedPreferences("voicegboard_prefs", Context.MODE_PRIVATE)
-
-    var langMode: LangMode
-        get() = LangMode.fromKey(sp.getString("lang_mode", LangMode.MIXED_FA_EN.key))
-        set(value) = sp.edit().putString("lang_mode", value.key).apply()
 
     var alwaysShowBubble: Boolean
         get() = sp.getBoolean("always_show_bubble", false)

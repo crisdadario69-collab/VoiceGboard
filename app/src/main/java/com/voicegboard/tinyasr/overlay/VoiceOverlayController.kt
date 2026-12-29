@@ -211,8 +211,8 @@ class VoiceOverlayController(
     }
 
     fun refreshBadge() {
-        bubbleBadge?.text = prefs.langMode.badgeLabel
-        langChip?.text = prefs.langMode.chipLabel
+        bubbleBadge?.text = "FA"
+        langChip?.text = "FA+EN"
     }
 
     private fun onBubbleTapped() {
@@ -257,21 +257,7 @@ class VoiceOverlayController(
             val btnCancel = view.findViewById<ImageButton>(R.id.btnCancel)
             val btnDone = view.findViewById<ImageButton>(R.id.btnDone)
 
-            langChip?.text = prefs.langMode.chipLabel
-            langChip?.setOnClickListener {
-                vibrateShort()
-                prefs.langMode = prefs.langMode.next()
-                refreshBadge()
-                if (engine.isActive()) {
-                    engine.stopDictation(cancel = true)
-                    mainHandler.postDelayed({
-                        if (!engine.isActive() && pillView != null) {
-                            DictationForegroundService.start(serviceContext)
-                            engine.startDictation(this)
-                        }
-                    }, 180)
-                }
-            }
+            langChip?.text = "FA+EN"
 
             btnCancel.setOnClickListener {
                 vibrateShort()
@@ -326,7 +312,7 @@ class VoiceOverlayController(
         lastFinalFallbackText = null
         btnCopyFallback?.visibility = View.GONE
         levelBar?.progress = 0
-        langChip?.text = prefs.langMode.chipLabel
+        langChip?.text = "FA+EN"
         statusLabel?.text = "Starting offline TinyASR..."
         previewText?.text = "Speak in Persian or English..."
         previewText?.setTextColor(ContextCompat.getColor(uiContext, R.color.text_secondary))
@@ -415,7 +401,7 @@ class VoiceOverlayController(
         tv.text = ssb
     }
 
-    override fun onFinalResult(finalText: String, detectedLang: String?) {
+    override fun onFinalResult(finalText: String) {
         DictationForegroundService.stop(serviceContext)
         if (finalText.isBlank()) {
             statusLabel?.text = "No speech detected"
@@ -426,7 +412,7 @@ class VoiceOverlayController(
         val inserted = onInsertText(finalText)
         if (inserted) {
             vibrateShort()
-            statusLabel?.text = "Inserted (${detectedLang?.uppercase() ?: "OK"})"
+            statusLabel?.text = "Inserted"
             previewText?.setTextColor(ContextCompat.getColor(uiContext, R.color.accent_success))
             previewText?.text = finalText
             schedulePillHide(750)
@@ -505,11 +491,6 @@ class VoiceOverlayController(
             return
         } catch (_: Throwable) {
         }
-        if (Settings.canDrawOverlays(serviceContext)) {
-            params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            serviceWm.addView(view, params)
-            activeWm = serviceWm
-        }
     }
 
     private fun getScreenSize(): Pair<Int, Int> {
@@ -555,7 +536,5 @@ class VoiceOverlayController(
                 ContextThemeWrapper(base, R.style.Theme_VoiceGboard)
             }
         }
-
-        fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
     }
 }

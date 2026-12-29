@@ -10,6 +10,7 @@ local.properties
 # Fetched third-party source & models (downloaded automatically by CI / fetch_tinyasr.sh)
 third_party/tinyasr/
 app/src/main/assets/models/
+app/src/main/assets/models.pack.xz
 
 # Generated native staticlibs & APKs (keep source clean)
 app/src/main/cpp/prebuilt/
