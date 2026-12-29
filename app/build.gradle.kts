@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.voicegboard.tinyasr"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
+    ndkVersion = providers.gradleProperty("ndkVersionOverride").orNull ?: "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.voicegboard.tinyasr"

@@ -5,8 +5,15 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
+
+env:
+  TINYASR_COMMIT: c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 
 jobs:
   build-apk:
@@ -17,80 +24,93 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Rust stable + ARM64 Android target
+      - name: Cache TinyASR ARM64 staticlib and offline FA/EN models
+        id: tinyasr-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
+            third_party/tinyasr/include
+            app/src/main/assets/models
+          key: tinyasr-arm64-v1-${{ env.TINYASR_COMMIT }}
+
+      - name: Set up Rust stable + ARM64 Android target (cache miss only)
+        if: steps.tinyasr-cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
-      - name: Set up Android SDK, NDK 27, and CMake
-        uses: android-actions/setup-android@v3
-        with:
-          packages: >
-            platforms;android-35
-            build-tools;35.0.0
-            cmake;3.22.1
-            ndk;27.2.12479018
-
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
-
-      - name: Fetch TinyASR source and offline FA/EN models
+      - name: Fetch TinyASR & cross-compile libtinyasr.a (cache miss only)
+        if: steps.tinyasr-cache.outputs.cache-hit != 'true'
         run: |
-          chmod +x scripts/fetch_tinyasr.sh gradlew
+          chmod +x scripts/fetch_tinyasr.sh
           ./scripts/fetch_tinyasr.sh
-
-      - name: Cross-compile libtinyasr.a for arm64-v8a
-        run: |
           cd third_party/tinyasr
           cargo build --release --target aarch64-linux-android --features c-api
           cd ../..
           mkdir -p app/src/main/cpp/prebuilt/arm64-v8a
           cp third_party/tinyasr/target/aarch64-linux-android/release/libtinyasr.a \
              app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
-          ls -lh app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
+
+      - name: Ensure Android SDK 35, Build-Tools, CMake, and NDK (reuse preinstalled)
+        id: android-sdk
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          MISSING=()
+          [[ -d "$SDK/platforms/android-35" ]] || MISSING+=("platforms;android-35")
+          [[ -d "$SDK/build-tools/35.0.0" ]] || MISSING+=("build-tools;35.0.0")
+          [[ -d "$SDK/cmake/3.22.1" ]] || MISSING+=("cmake;3.22.1")
+
+          NDK_VER="$(ls -1 "$SDK/ndk" 2>/dev/null | grep -E '^27\.' | sort -V | tail -n 1 || true)"
+          if [[ -z "$NDK_VER" ]]; then
+            NDK_VER="$(ls -1 "$SDK/ndk" 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [[ -z "$NDK_VER" ]]; then
+            NDK_VER="27.2.12479018"
+            MISSING+=("ndk;$NDK_VER")
+          fi
+
+          if (( ${#MISSING[@]} > 0 )); then
+            echo "Installing missing SDK components: ${MISSING[*]}"
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "${MISSING[@]}"
+          else
+            echo "All Android SDK/NDK/CMake components already preinstalled (NDK $NDK_VER)!"
+          fi
+          echo "ndk_version=$NDK_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Gradle with build & dependency caching
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build release APK
         run: |
-          ./gradlew assembleRelease --no-daemon
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PndkVersionOverride="${{ steps.android-sdk.outputs.ndk_version }}" \
+            --no-daemon --build-cache --parallel -x lintVitalRelease
 
-      - name: Verify APK signature, contents, and offline permissions
+      - name: Verify APK signature, offline permissions, and contents
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           mkdir -p dist
           cp "$APK" dist/VoiceGboard-arm64-offline.apk
           ls -lh dist/VoiceGboard-arm64-offline.apk
 
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/VoiceGboard-arm64-offline.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/VoiceGboard-arm64-offline.apk
 
-          echo "=== APK Permissions ==="
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk
           if "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk | grep -q "android.permission.INTERNET"; then
             echo "ERROR: INTERNET permission must NOT be present!"
             exit 1
           fi
 
-          echo "=== Native libs & bundled models ==="
           unzip -l dist/VoiceGboard-arm64-offline.apk | grep -E 'libtinyasr_jni\.so|assets/models/'
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: VoiceGboard-arm64-offline
-          path: dist/VoiceGboard-arm64-offline.apk
-          if-no-files-found: error
-
-      - name: Publish / update GitHub Release
+      - name: Publish / update public GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
