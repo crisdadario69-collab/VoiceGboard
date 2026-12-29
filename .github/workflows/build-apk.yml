@@ -1,0 +1,104 @@
+name: Build Offline VoiceGboard APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Rust stable + ARM64 Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Set up Android SDK, NDK 27, and CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >
+            platforms;android-35
+            build-tools;35.0.0
+            cmake;3.22.1
+            ndk;27.2.12479018
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Fetch TinyASR source and offline FA/EN models
+        run: |
+          chmod +x scripts/fetch_tinyasr.sh gradlew
+          ./scripts/fetch_tinyasr.sh
+
+      - name: Cross-compile libtinyasr.a for arm64-v8a
+        run: |
+          cd third_party/tinyasr
+          cargo build --release --target aarch64-linux-android --features c-api
+          cd ../..
+          mkdir -p app/src/main/cpp/prebuilt/arm64-v8a
+          cp third_party/tinyasr/target/aarch64-linux-android/release/libtinyasr.a \
+             app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
+          ls -lh app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
+
+      - name: Build release APK
+        run: |
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK signature, contents, and offline permissions
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          mkdir -p dist
+          cp "$APK" dist/VoiceGboard-arm64-offline.apk
+          ls -lh dist/VoiceGboard-arm64-offline.apk
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/VoiceGboard-arm64-offline.apk
+
+          echo "=== APK Permissions ==="
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk
+          if "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk | grep -q "android.permission.INTERNET"; then
+            echo "ERROR: INTERNET permission must NOT be present!"
+            exit 1
+          fi
+
+          echo "=== Native libs & bundled models ==="
+          unzip -l dist/VoiceGboard-arm64-offline.apk | grep -E 'libtinyasr_jni\.so|assets/models/'
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceGboard-arm64-offline
+          path: dist/VoiceGboard-arm64-offline.apk
+          if-no-files-found: error
+
+      - name: Publish / update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/VoiceGboard-arm64-offline.apk --clobber
+          else
+            gh release create "$TAG" dist/VoiceGboard-arm64-offline.apk \
+              --title "VoiceGboard Offline (Persian + English TinyASR)" \
+              --notes "100% offline Android APK (arm64-v8a) with bundled TinyASR Persian v2 (FA+EN mixed), English, Silero VAD, TinyLID, and TinyPar models. Zero internet permission."
+          fi

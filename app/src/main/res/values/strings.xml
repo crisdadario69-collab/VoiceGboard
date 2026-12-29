@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VoiceGboard</string>
+    <string name="accessibility_service_label">VoiceGboard Offline Dictation</string>
+    <string name="accessibility_service_description">Shows a floating offline TinyASR microphone button when your keyboard or a text box is active, and inserts transcribed Persian/English text into the focused field. Works 100% offline with no internet permission.</string>
+    <string name="channel_dictation_name">Offline Dictation</string>
+    <string name="channel_dictation_desc">Active while listening for offline speech-to-text</string>
+    <string name="notif_listening_title">VoiceGboard is listening (Offline)</string>
+    <string name="notif_listening_text">Transcribing locally with TinyASR</string>
+</resources>
