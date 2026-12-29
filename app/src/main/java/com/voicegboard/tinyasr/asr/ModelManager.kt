@@ -7,6 +7,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.PushbackInputStream
 import java.util.zip.GZIPInputStream
 
 data class ModelFiles(
@@ -21,18 +23,18 @@ class ModelManager(private val context: Context) {
     private val extractMutex = Mutex()
     private val modelsDir: File = File(context.filesDir, "tinyasr_models_v1")
 
-    private val assetMap = listOf(
-        "models/fa.tzf.gz" to "fa.tzf",
-        "models/en-ru-uk.tzf.gz" to "en-ru-uk.tzf",
-        "models/silero_vad.onnx.gz" to "silero_vad.onnx",
-        "models/tinylid.bin.gz" to "tinylid.bin",
-        "models/tinypar.tpar.gz" to "tinypar.tpar"
+    private val modelNames = listOf(
+        "fa.tzf",
+        "en-ru-uk.tzf",
+        "silero_vad.onnx",
+        "tinylid.bin",
+        "tinypar.tpar"
     )
 
     fun areModelsReady(): Boolean {
         val marker = File(modelsDir, ".ready_v1")
         if (!marker.exists()) return false
-        return assetMap.all { (_, dst) ->
+        return modelNames.all { dst ->
             val f = File(modelsDir, dst)
             f.exists() && f.length() > 0
         }
@@ -46,6 +48,22 @@ class ModelManager(private val context: Context) {
         paraModel = File(modelsDir, "tinypar.tpar")
     )
 
+    private fun openModelAsset(name: String): InputStream {
+        // Android aapt2 strips ".gz" and decompresses .gz assets automatically;
+        // support both uncompressed and gzipped asset names transparently.
+        val rawStream = try {
+            context.assets.open("models/$name")
+        } catch (_: Exception) {
+            context.assets.open("models/$name.gz")
+        }
+        val pb = PushbackInputStream(rawStream, 2)
+        val header = ByteArray(2)
+        val n = pb.read(header)
+        if (n > 0) pb.unread(header, 0, n)
+        val isGzip = n == 2 && header[0] == 0x1f.toByte() && header[1] == 0x8b.toByte()
+        return if (isGzip) GZIPInputStream(pb, 64 * 1024) else pb
+    }
+
     suspend fun ensureExtracted(onProgress: ((String) -> Unit)? = null): ModelFiles =
         withContext(Dispatchers.IO) {
             extractMutex.withLock {
@@ -54,23 +72,20 @@ class ModelManager(private val context: Context) {
                 }
                 modelsDir.mkdirs()
                 val buf = ByteArray(64 * 1024)
-                for ((index, pair) in assetMap.withIndex()) {
-                    val (assetPath, dstName) = pair
-                    val target = File(modelsDir, dstName)
+                for ((index, name) in modelNames.withIndex()) {
+                    val target = File(modelsDir, name)
                     if (target.exists() && target.length() > 0) continue
 
-                    onProgress?.invoke("Unpacking $dstName (${index + 1}/${assetMap.size})...")
-                    val tmp = File(modelsDir, "$dstName.tmp")
-                    context.assets.open(assetPath).use { raw ->
-                        GZIPInputStream(raw, 64 * 1024).use { gz ->
-                            FileOutputStream(tmp).use { out ->
-                                while (true) {
-                                    val n = gz.read(buf)
-                                    if (n <= 0) break
-                                    out.write(buf, 0, n)
-                                }
-                                out.flush()
+                    onProgress?.invoke("Preparing $name (${index + 1}/${modelNames.size})...")
+                    val tmp = File(modelsDir, "$name.tmp")
+                    openModelAsset(name).use { input ->
+                        FileOutputStream(tmp).use { out ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
                             }
+                            out.flush()
                         }
                     }
                     if (target.exists()) target.delete()
