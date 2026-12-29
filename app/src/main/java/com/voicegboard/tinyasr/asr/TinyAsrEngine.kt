@@ -7,7 +7,6 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import com.voicegboard.tinyasr.LangMode
 import com.voicegboard.tinyasr.Prefs
 import kotlinx.coroutines.runBlocking
@@ -55,20 +54,23 @@ class TinyAsrEngine(
     private val isRecording = AtomicBoolean(false)
     private val isCancelled = AtomicBoolean(false)
 
-    @Volatile
-    private var currentListener: DictationListener? = null
+    private val idleUnloadRunnable = Runnable {
+        if (!isRecording.get()) {
+            worker.execute {
+                if (!isRecording.get()) {
+                    unloadModelsInternal()
+                }
+            }
+        }
+    }
 
     fun isActive(): Boolean = isRecording.get()
 
-    fun warmupAsync() {
+    fun releaseModelsAsync() {
+        mainHandler.removeCallbacks(idleUnloadRunnable)
         worker.execute {
-            try {
-                runBlocking { modelManager.ensureExtracted() }
-                ensurePinned()
-                val desired = if (prefs.langMode == LangMode.ENGLISH) "en" else "fa"
-                ensureModelLoaded(desired)
-            } catch (e: Exception) {
-                Log.e(TAG, "Warmup failed", e)
+            if (!isRecording.get()) {
+                unloadModelsInternal()
             }
         }
     }
@@ -77,16 +79,17 @@ class TinyAsrEngine(
         if (!isRecording.compareAndSet(false, true)) {
             return
         }
+        mainHandler.removeCallbacks(idleUnloadRunnable)
         isCancelled.set(false)
-        currentListener = listener
 
         val mode = prefs.langMode
         val autoStop = prefs.autoStopOnSilence
+        val silenceTimeoutMs = prefs.autoStopSilenceMs
 
         postState(listener, DictationState.LOADING, "Loading offline model...")
 
         worker.execute {
-            runDictationLoop(mode, autoStop, listener)
+            runDictationLoop(mode, autoStop, silenceTimeoutMs, listener)
         }
     }
 
@@ -97,9 +100,36 @@ class TinyAsrEngine(
         isRecording.set(false)
     }
 
+    private fun scheduleIdleUnload() {
+        mainHandler.removeCallbacks(idleUnloadRunnable)
+        mainHandler.postDelayed(idleUnloadRunnable, IDLE_UNLOAD_MS)
+    }
+
+    private fun unloadModelsInternal() {
+        if (loadedModelHandle != 0L) {
+            try {
+                TinyAsrNative.nativeFreeModel(loadedModelHandle)
+            } catch (_: Throwable) {
+            }
+            loadedModelHandle = 0L
+            loadedModelKey = null
+        }
+        if (lidHandle != 0L) {
+            try {
+                TinyAsrNative.nativeFreeLid(lidHandle)
+            } catch (_: Throwable) {
+            }
+            lidHandle = 0L
+        }
+    }
+
     private fun ensurePinned() {
         if (!bigCoresPinned) {
-            val big = TinyAsrNative.nativePinBigCores()
+            val big = try {
+                TinyAsrNative.nativePinBigCores()
+            } catch (_: Throwable) {
+                2
+            }
             threadsToUse = if (big in 1..4) big else 2
             bigCoresPinned = true
         }
@@ -144,6 +174,7 @@ class TinyAsrEngine(
     private fun runDictationLoop(
         mode: LangMode,
         autoStopOnSilence: Boolean,
+        silenceTimeoutMs: Long,
         listener: DictationListener
     ) {
         var audioRecord: AudioRecord? = null
@@ -204,7 +235,7 @@ class TinyAsrEngine(
             val floatBuf = FloatArray(CHUNK_SAMPLES)
             val accumulator = TinyAsrTranscriptAccumulator()
 
-            // Buffer full audio (capped at 45s) for AUTO mode TinyLID re-decoding if pure English
+            // Buffer audio (capped at 45s) in RAM only for AUTO mode TinyLID re-decoding
             val maxBufferedSamples = SAMPLE_RATE * 45
             val autoAudioChunks = if (mode == LangMode.AUTO) ArrayList<FloatArray>() else null
             var totalBufferedSamples = 0
@@ -255,14 +286,12 @@ class TinyAsrEngine(
                     mainHandler.post { listener.onPartialResult(committed, partial) }
                 }
 
-                // Auto-stop after silence once speech has actually occurred
                 if (autoStopOnSilence) {
                     val silenceMs = now - lastSpeechTimeMs
-                    if (heardSpeech && accumulator.hadAnyWords && silenceMs >= AUTO_STOP_SILENCE_MS) {
+                    if (heardSpeech && accumulator.hadAnyWords && silenceMs >= silenceTimeoutMs) {
                         isRecording.set(false)
                         break
                     }
-                    // Safety cap if user tapped mic and never spoke for 10 seconds
                     if (!heardSpeech && (now - startedAtMs) >= NO_SPEECH_TIMEOUT_MS) {
                         isRecording.set(false)
                         break
@@ -272,7 +301,7 @@ class TinyAsrEngine(
 
             try {
                 audioRecord.stop()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
 
             if (isCancelled.get()) {
@@ -289,7 +318,6 @@ class TinyAsrEngine(
             var finalText = accumulator.fullFinalText()
             var detectedLang: String? = primaryLang
 
-            // In AUTO mode, run TinyLID on the captured audio; if clearly English, re-decode with EN model
             if (mode == LangMode.AUTO && autoAudioChunks != null && totalBufferedSamples > SAMPLE_RATE / 2 && lidHandle != 0L) {
                 val merged = FloatArray(totalBufferedSamples)
                 var pos = 0
@@ -302,7 +330,6 @@ class TinyAsrEngine(
                     val parts = detected.split(':')
                     val lang = parts.getOrNull(0)
                     val prob = parts.getOrNull(1)?.toFloatOrNull() ?: 0f
-                    Log.i(TAG, "TinyLID detected: $lang (p=$prob)")
                     if (lang == "en" && prob >= 0.72f) {
                         postState(listener, DictationState.FINALIZING, "Detected English — refining...")
                         TinyAsrNative.nativeSessionFree(sessionHandle)
@@ -330,18 +357,21 @@ class TinyAsrEngine(
 
             postState(listener, DictationState.IDLE, "Done")
             mainHandler.post { listener.onFinalResult(finalText, detectedLang) }
-        } catch (e: Exception) {
-            Log.e(TAG, "Dictation error", e)
-            postError(listener, e.message ?: "Dictation failed")
+        } catch (t: Throwable) {
+            postError(listener, t.message ?: "Dictation failed")
         } finally {
             isRecording.set(false)
             if (sessionHandle != 0L) {
-                TinyAsrNative.nativeSessionFree(sessionHandle)
+                try {
+                    TinyAsrNative.nativeSessionFree(sessionHandle)
+                } catch (_: Throwable) {
+                }
             }
             try {
                 audioRecord?.release()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
+            scheduleIdleUnload()
         }
     }
 
@@ -357,11 +387,11 @@ class TinyAsrEngine(
     }
 
     companion object {
-        private const val TAG = "TinyAsrEngine"
         private const val SAMPLE_RATE = 16000
         private const val CHUNK_SAMPLES = 1600 // 100 ms chunks
         private const val SPEECH_RMS_THRESHOLD = 0.015f
-        private const val AUTO_STOP_SILENCE_MS = 2200L
         private const val NO_SPEECH_TIMEOUT_MS = 10000L
+        // Free ~120MB native model after 3 minutes idle so background AccessibilityService stays lightweight
+        private const val IDLE_UNLOAD_MS = 180_000L
     }
 }

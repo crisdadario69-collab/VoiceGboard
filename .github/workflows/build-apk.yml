@@ -103,8 +103,8 @@ jobs:
 
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/VoiceGboard-arm64-offline.apk
 
-          if "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk | grep -q "android.permission.INTERNET"; then
-            echo "ERROR: INTERNET permission must NOT be present!"
+          if "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions dist/VoiceGboard-arm64-offline.apk | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE)"; then
+            echo "ERROR: Network permissions must NOT be present in air-gapped build!"
             exit 1
           fi
 

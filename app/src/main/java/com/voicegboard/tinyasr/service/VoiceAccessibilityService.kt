@@ -2,11 +2,14 @@ package com.voicegboard.tinyasr.service
 
 import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -16,44 +19,79 @@ import com.voicegboard.tinyasr.overlay.VoiceOverlayController
 class VoiceAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private lateinit var overlay: VoiceOverlayController
+    private var overlay: VoiceOverlayController? = null
     private var lastFocusedEditable: AccessibilityNodeInfo? = null
     private var pendingHideRunnable: Runnable? = null
 
+    private val app: VoiceGboardApp
+        get() = applicationContext as VoiceGboardApp
+
     override fun onServiceConnected() {
         super.onServiceConnected()
-        instance = this
-        overlay = VoiceOverlayController(this) { text ->
-            insertTextIntoFocusedField(text)
+        try {
+            instance = this
+            overlay = VoiceOverlayController(this) { text ->
+                insertTextIntoFocusedField(text)
+            }
+            // Do NOT eagerly load the ~120MB model here: keep background RAM tiny (~15MB)
+            // so Android never kills the AccessibilityService when the app is closed.
+            // Models load lazily on mic tap (~0.25s) and auto-unload after 3 minutes idle.
+            syncVisibilityNow()
+        } catch (_: Throwable) {
         }
-        VoiceGboardApp.instance.engine.warmupAsync()
-        syncVisibilityNow()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-
-        val src = event.source
-        if (src != null && src.isEditable) {
-            updateTrackedEditable(src)
-        } else {
-            val focused = findFocusedEditableNode()
-            if (focused != null) {
-                updateTrackedEditable(focused)
+        try {
+            val src = try {
+                event.source
+            } catch (_: Throwable) {
+                null
             }
+            if (src != null && src.isEditable) {
+                lastFocusedEditable = src
+            } else {
+                val focused = findFocusedEditableNode()
+                if (focused != null) {
+                    lastFocusedEditable = focused
+                }
+            }
+            syncVisibilityNow()
+        } catch (_: Throwable) {
         }
-
-        syncVisibilityNow()
     }
 
     override fun onInterrupt() {
+        try {
+            overlay?.hideBubble()
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        try {
+            cancelPendingHide()
+            overlay?.hideAll()
+            overlay = null
+            lastFocusedEditable = null
+        } catch (_: Throwable) {
+        }
+        if (instance === this) {
+            instance = null
+        }
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        if (::overlay.isInitialized) {
-            overlay.hideAll()
+        try {
+            cancelPendingHide()
+            overlay?.hideAll()
+            overlay = null
+            lastFocusedEditable = null
+            app.engine.releaseModelsAsync()
+        } catch (_: Throwable) {
         }
-        lastFocusedEditable = null
         if (instance === this) {
             instance = null
         }
@@ -61,45 +99,51 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     fun refreshOverlaySettings() {
-        if (!::overlay.isInitialized) return
-        overlay.refreshBadge()
-        syncVisibilityNow()
+        mainHandler.post {
+            try {
+                overlay?.refreshBadge()
+                syncVisibilityNow()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun resetBubblePosition() {
-        if (!::overlay.isInitialized) return
-        overlay.resetPosition()
-    }
-
-    private fun updateTrackedEditable(node: AccessibilityNodeInfo) {
-        lastFocusedEditable = node
+        mainHandler.post {
+            try {
+                overlay?.resetPosition()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun syncVisibilityNow() {
-        if (!::overlay.isInitialized) return
-        val prefs = VoiceGboardApp.instance.prefs
+        val ov = overlay ?: return
+        try {
+            val prefs = app.prefs
+            if (prefs.alwaysShowBubble) {
+                cancelPendingHide()
+                ov.showBubble()
+                return
+            }
 
-        if (prefs.alwaysShowBubble) {
-            cancelPendingHide()
-            overlay.showBubble()
-            return
-        }
+            val imeOpen = isInputMethodWindowVisible()
+            val editableFocused = findFocusedEditableNode() != null
 
-        val imeOpen = isInputMethodWindowVisible()
-        val editableFocused = findFocusedEditableNode() != null
-
-        if (imeOpen || editableFocused) {
-            cancelPendingHide()
-            overlay.showBubble()
-        } else {
-            scheduleHide()
+            if (imeOpen || editableFocused) {
+                cancelPendingHide()
+                ov.showBubble()
+            } else {
+                scheduleHide()
+            }
+        } catch (_: Throwable) {
         }
     }
 
     private fun isInputMethodWindowVisible(): Boolean {
         return try {
             windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -110,7 +154,7 @@ class VoiceAccessibilityService : AccessibilityService() {
             if (focused != null && focused.isEditable) {
                 return focused
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
 
         try {
@@ -119,7 +163,7 @@ class VoiceAccessibilityService : AccessibilityService() {
             if (focused != null && focused.isEditable) {
                 return focused
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         return null
     }
@@ -128,11 +172,14 @@ class VoiceAccessibilityService : AccessibilityService() {
         if (pendingHideRunnable != null) return
         val r = Runnable {
             pendingHideRunnable = null
-            if (!VoiceGboardApp.instance.prefs.alwaysShowBubble &&
-                !isInputMethodWindowVisible() &&
-                findFocusedEditableNode() == null
-            ) {
-                overlay.hideBubble()
+            try {
+                if (!app.prefs.alwaysShowBubble &&
+                    !isInputMethodWindowVisible() &&
+                    findFocusedEditableNode() == null
+                ) {
+                    overlay?.hideBubble()
+                }
+            } catch (_: Throwable) {
             }
         }
         pendingHideRunnable = r
@@ -145,31 +192,34 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     private fun insertTextIntoFocusedField(textToInsert: String): Boolean {
-        val target = findFocusedEditableNode() ?: lastFocusedEditable?.also {
-            try {
-                it.refresh()
-            } catch (_: Exception) {
+        return try {
+            val target = findFocusedEditableNode() ?: lastFocusedEditable?.also {
+                try {
+                    it.refresh()
+                } catch (_: Throwable) {
+                }
+            } ?: return false
+
+            // Strategy 1: Splice text at current cursor via ACTION_SET_TEXT (zero clipboard footprint)
+            if (trySetTextAtCursor(target, textToInsert)) {
+                return true
             }
-        } ?: return false
 
-        // Strategy 1: Splice text at current cursor via ACTION_SET_TEXT (cleanest, preserves clipboard)
-        if (trySetTextAtCursor(target, textToInsert)) {
-            return true
+            // Strategy 2: Sensitive temporary clipboard + ACTION_PASTE (for WebViews / custom editors)
+            if (tryPasteFallback(target, textToInsert)) {
+                return true
+            }
+
+            false
+        } catch (_: Throwable) {
+            false
         }
-
-        // Strategy 2: Temporary clipboard + ACTION_PASTE (works in WebViews & custom chat editors)
-        if (tryPasteFallback(target, textToInsert)) {
-            return true
-        }
-
-        return false
     }
 
     private fun trySetTextAtCursor(node: AccessibilityNodeInfo, dictated: String): Boolean {
         return try {
             val rawExisting = node.text?.toString() ?: ""
             val hint = node.hintText?.toString()
-            // Some EditTexts expose hint text as node.text when empty on older Android versions
             val existing = if (hint != null && rawExisting == hint && node.isShowingHintText) {
                 ""
             } else {
@@ -222,7 +272,7 @@ class VoiceAccessibilityService : AccessibilityService() {
                 node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
             }
             ok
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -230,9 +280,25 @@ class VoiceAccessibilityService : AccessibilityService() {
     private fun tryPasteFallback(node: AccessibilityNodeInfo, dictated: String): Boolean {
         return try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("VoiceGboard", dictated))
-            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-        } catch (_: Exception) {
+            val clip = ClipData.newPlainText("VoiceGboard", dictated)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            cm.setPrimaryClip(clip)
+            val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            if (pasted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // Clear temporary clipboard shortly after paste completes for privacy
+                mainHandler.postDelayed({
+                    try {
+                        cm.clearPrimaryClip()
+                    } catch (_: Throwable) {
+                    }
+                }, 400)
+            }
+            pasted
+        } catch (_: Throwable) {
             false
         }
     }

@@ -18,29 +18,37 @@ class DictationForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Throwable) {
+            }
             stopSelf()
             return START_NOT_STICKY
         }
 
-        ensureChannel()
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(getString(R.string.notif_listening_title))
-            .setContentText(getString(R.string.notif_listening_text))
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        try {
+            ensureChannel()
+            val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_mic)
+                .setContentTitle(getString(R.string.notif_listening_title))
+                .setContentText(getString(R.string.notif_listening_text))
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIF_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIF_ID, notification)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        } catch (_: Throwable) {
+            // Never crash the AccessibilityService process if Android 14/15 blocks background FGS
+            stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -78,7 +86,7 @@ class DictationForegroundService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
 
@@ -88,7 +96,7 @@ class DictationForegroundService : Service() {
             }
             try {
                 context.startService(intent)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 100% offline: intentionally NO INTERNET permission -->
+    <!-- Strictly air-gapped: NO INTERNET, NO ACCESS_NETWORK_STATE, NO ACCESS_WIFI_STATE -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -12,11 +12,14 @@
     <application
         android:name=".VoiceGboardApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.VoiceGboard">
+        android:theme="@style/Theme.VoiceGboard"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".ui.MainActivity"
