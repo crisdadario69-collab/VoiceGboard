@@ -63,6 +63,37 @@ class VoiceAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            if (intent != null) {
+                when (intent.action) {
+                    ACTION_SYNC_SETTINGS -> {
+                        val prefs = app.prefs
+                        if (intent.hasExtra(EXTRA_ALWAYS_SHOW)) {
+                            prefs.alwaysShowBubble = intent.getBooleanExtra(EXTRA_ALWAYS_SHOW, prefs.alwaysShowBubble)
+                        }
+                        if (intent.hasExtra(EXTRA_AUTO_STOP)) {
+                            prefs.autoStopOnSilence = intent.getBooleanExtra(EXTRA_AUTO_STOP, prefs.autoStopOnSilence)
+                        }
+                        if (intent.hasExtra(EXTRA_SILENCE_MS)) {
+                            prefs.autoStopSilenceMs = intent.getLongExtra(EXTRA_SILENCE_MS, prefs.autoStopSilenceMs)
+                        }
+                        refreshOverlaySettings()
+                    }
+                    ACTION_RESET_POSITION -> {
+                        resetBubblePosition()
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Intentionally do NOT tear down the accessibility overlay when MainActivity's task closes
+    }
+
     override fun onInterrupt() {
         try {
             overlay?.hideBubble()
@@ -305,10 +336,62 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        const val ACTION_SYNC_SETTINGS = "com.voicegboard.tinyasr.ACTION_SYNC_SETTINGS"
+        const val ACTION_RESET_POSITION = "com.voicegboard.tinyasr.ACTION_RESET_POSITION"
+        const val EXTRA_ALWAYS_SHOW = "always_show"
+        const val EXTRA_AUTO_STOP = "auto_stop"
+        const val EXTRA_SILENCE_MS = "silence_ms"
+
         @Volatile
         var instance: VoiceAccessibilityService? = null
             private set
 
-        fun isRunning(): Boolean = instance != null
+        fun isEnabledInSystem(context: Context): Boolean {
+            return try {
+                val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE)
+                    as android.view.accessibility.AccessibilityManager
+                val enabled = am.getEnabledAccessibilityServiceList(
+                    android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+                )
+                val targetPkg = context.packageName
+                enabled.any { info ->
+                    val si = info.resolveInfo?.serviceInfo
+                    si != null && si.packageName == targetPkg &&
+                        si.name.endsWith("VoiceAccessibilityService")
+                }
+            } catch (_: Throwable) {
+                instance != null
+            }
+        }
+
+        fun syncSettingsToService(
+            context: Context,
+            alwaysShow: Boolean,
+            autoStop: Boolean,
+            silenceMs: Long
+        ) {
+            if (!isEnabledInSystem(context)) return
+            try {
+                val intent = Intent(context, VoiceAccessibilityService::class.java).apply {
+                    action = ACTION_SYNC_SETTINGS
+                    putExtra(EXTRA_ALWAYS_SHOW, alwaysShow)
+                    putExtra(EXTRA_AUTO_STOP, autoStop)
+                    putExtra(EXTRA_SILENCE_MS, silenceMs)
+                }
+                context.startService(intent)
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun requestResetPosition(context: Context) {
+            if (!isEnabledInSystem(context)) return
+            try {
+                val intent = Intent(context, VoiceAccessibilityService::class.java).apply {
+                    action = ACTION_RESET_POSITION
+                }
+                context.startService(intent)
+            } catch (_: Throwable) {
+            }
+        }
     }
 }

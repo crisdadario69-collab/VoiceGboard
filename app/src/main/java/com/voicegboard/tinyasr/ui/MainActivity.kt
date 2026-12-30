@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
@@ -41,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnGrantMic: Button
     private lateinit var tvAccessibilityStatus: TextView
     private lateinit var btnGrantAccessibility: Button
+    private lateinit var tvBatteryStatus: TextView
+    private lateinit var btnGrantBattery: Button
     private lateinit var rowNotifications: View
     private lateinit var tvNotifStatus: TextView
     private lateinit var btnGrantNotif: Button
@@ -65,6 +68,8 @@ class MainActivity : AppCompatActivity() {
         btnGrantMic = findViewById(R.id.btnGrantMic)
         tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
         btnGrantAccessibility = findViewById(R.id.btnGrantAccessibility)
+        tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
+        btnGrantBattery = findViewById(R.id.btnGrantBattery)
         rowNotifications = findViewById(R.id.rowNotifications)
         tvNotifStatus = findViewById(R.id.tvNotifStatus)
         btnGrantNotif = findViewById(R.id.btnGrantNotif)
@@ -84,6 +89,10 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_LONG
             ).show()
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        btnGrantBattery.setOnClickListener {
+            requestIgnoreBatteryOptimizations()
         }
 
         btnGrantNotif.setOnClickListener {
@@ -108,7 +117,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatuses()
-        VoiceAccessibilityService.instance?.refreshOverlaySettings()
+        syncSettingsToVoiceService()
     }
 
     override fun onDestroy() {
@@ -151,12 +160,34 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
+    private fun requestIgnoreBatteryOptimizations() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } catch (_: Throwable) {
+            openBatterySettings()
+        }
+    }
+
     private fun openBatterySettings() {
         try {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         } catch (_: Throwable) {
             openAppInfo()
         }
+    }
+
+    private fun syncSettingsToVoiceService() {
+        val prefs = app.prefs
+        VoiceAccessibilityService.syncSettingsToService(
+            this,
+            prefs.alwaysShowBubble,
+            prefs.autoStopOnSilence,
+            prefs.autoStopSilenceMs
+        )
     }
 
     private fun setupPreferencesUi() {
@@ -166,7 +197,7 @@ class MainActivity : AppCompatActivity() {
         swAlways.isChecked = prefs.alwaysShowBubble
         swAlways.setOnCheckedChangeListener { _, isChecked ->
             prefs.alwaysShowBubble = isChecked
-            VoiceAccessibilityService.instance?.refreshOverlaySettings()
+            syncSettingsToVoiceService()
         }
 
         val swAutoStop = findViewById<Switch>(R.id.swAutoStop)
@@ -196,6 +227,7 @@ class MainActivity : AppCompatActivity() {
         swAutoStop.setOnCheckedChangeListener { _, isChecked ->
             prefs.autoStopOnSilence = isChecked
             updateSilenceLabel(prefs.autoStopSilenceMs, isChecked)
+            syncSettingsToVoiceService()
         }
 
         sbSilenceTimeout.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -206,12 +238,14 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                syncSettingsToVoiceService()
+            }
         })
 
         findViewById<Button>(R.id.btnResetPosition).setOnClickListener {
             prefs.resetBubblePosition()
-            VoiceAccessibilityService.instance?.resetBubblePosition()
+            VoiceAccessibilityService.requestResetPosition(this)
             Toast.makeText(this, "Mic position reset", Toast.LENGTH_SHORT).show()
         }
     }
@@ -250,8 +284,12 @@ class MainActivity : AppCompatActivity() {
             PackageManager.PERMISSION_GRANTED
         setRowStatus(tvMicStatus, btnGrantMic, "Microphone Permission", hasMic, "Grant")
 
-        val hasAcc = VoiceAccessibilityService.isRunning()
+        val hasAcc = VoiceAccessibilityService.isEnabledInSystem(this)
         setRowStatus(tvAccessibilityStatus, btnGrantAccessibility, "Accessibility Service", hasAcc, "Enable")
+
+        val pm = getSystemService(PowerManager::class.java)
+        val hasBatteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        setRowStatus(tvBatteryStatus, btnGrantBattery, "Unrestricted Background", hasBatteryUnrestricted, "Allow")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val hasNotif = ContextCompat.checkSelfPermission(
