@@ -1,7 +1,6 @@
 package com.voicegboard.tinyasr.asr
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -30,7 +29,6 @@ enum class DictationState {
 }
 
 class TinyAsrEngine(
-    private val context: Context,
     private val modelManager: ModelManager,
     private val prefs: Prefs
 ) {

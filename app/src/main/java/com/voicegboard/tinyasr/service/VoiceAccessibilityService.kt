@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -33,9 +35,8 @@ class VoiceAccessibilityService : AccessibilityService() {
             overlay = VoiceOverlayController(this) { text ->
                 insertTextIntoFocusedField(text)
             }
-            // Do NOT eagerly load the ~120MB model here: keep background RAM tiny (~15MB)
-            // so Android never kills the AccessibilityService when the app is closed.
-            // Models load lazily on mic tap (~0.25s) and auto-unload after 3 minutes idle.
+            // Keep background RAM minimal (~15MB); models load lazily on mic tap and
+            // auto-unload after 3 minutes idle.
             syncVisibilityNow()
         } catch (_: Throwable) {
         }
@@ -69,7 +70,7 @@ class VoiceAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    override fun onUnbind(intent: Intent?): Boolean {
         try {
             cancelPendingHide()
             overlay?.hideAll()
@@ -101,7 +102,6 @@ class VoiceAccessibilityService : AccessibilityService() {
     fun refreshOverlaySettings() {
         mainHandler.post {
             try {
-                overlay?.refreshBadge()
                 syncVisibilityNow()
             } catch (_: Throwable) {
             }
@@ -120,17 +120,16 @@ class VoiceAccessibilityService : AccessibilityService() {
     private fun syncVisibilityNow() {
         val ov = overlay ?: return
         try {
-            val prefs = app.prefs
-            if (prefs.alwaysShowBubble) {
+            if (app.prefs.alwaysShowBubble) {
                 cancelPendingHide()
                 ov.showBubble()
                 return
             }
 
-            val imeOpen = isInputMethodWindowVisible()
-            val editableFocused = findFocusedEditableNode() != null
-
-            if (imeOpen || editableFocused) {
+            // Show floating mic strictly while the soft keyboard (IME / Gboard) is visible.
+            // When Gboard is dismissed with Back even while a text box remains focused,
+            // the IME window disappears and the floating mic hides immediately.
+            if (isInputMethodWindowVisible()) {
                 cancelPendingHide()
                 ov.showBubble()
             } else {
@@ -142,7 +141,13 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     private fun isInputMethodWindowVisible(): Boolean {
         return try {
-            windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
+            val winList = windows ?: return false
+            val bounds = Rect()
+            winList.any { w ->
+                if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return@any false
+                w.getBoundsInScreen(bounds)
+                bounds.width() > 0 && bounds.height() > 0
+            }
         } catch (_: Throwable) {
             false
         }
@@ -173,17 +178,14 @@ class VoiceAccessibilityService : AccessibilityService() {
         val r = Runnable {
             pendingHideRunnable = null
             try {
-                if (!app.prefs.alwaysShowBubble &&
-                    !isInputMethodWindowVisible() &&
-                    findFocusedEditableNode() == null
-                ) {
+                if (!app.prefs.alwaysShowBubble && !isInputMethodWindowVisible()) {
                     overlay?.hideBubble()
                 }
             } catch (_: Throwable) {
             }
         }
         pendingHideRunnable = r
-        mainHandler.postDelayed(r, 450)
+        mainHandler.postDelayed(r, 150)
     }
 
     private fun cancelPendingHide() {
@@ -289,7 +291,6 @@ class VoiceAccessibilityService : AccessibilityService() {
             cm.setPrimaryClip(clip)
             val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             if (pasted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                // Clear temporary clipboard shortly after paste completes for privacy
                 mainHandler.postDelayed({
                     try {
                         cm.clearPrimaryClip()

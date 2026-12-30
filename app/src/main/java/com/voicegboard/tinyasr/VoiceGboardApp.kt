@@ -14,15 +14,8 @@ class VoiceGboardApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
         prefs = Prefs(this)
         modelManager = ModelManager(this)
-        engine = TinyAsrEngine(this, modelManager, prefs)
-    }
-
-    companion object {
-        @Volatile
-        lateinit var instance: VoiceGboardApp
-            private set
+        engine = TinyAsrEngine(modelManager, prefs)
     }
 }

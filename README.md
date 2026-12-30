@@ -26,8 +26,8 @@ On stock Android, **Gboard hardcodes its built-in microphone button** to Google'
 
 **VoiceGboard** solves this cleanly on **unrooted stock Android**:
 - Keep using **Gboard** (with all your layouts, swipe typing, emojis, and clipboard).
-- A lightweight, draggable **floating offline microphone button** appears automatically whenever Gboard or a text field is open.
-- Tap to dictate in **mixed Persian + English** (or pure English / auto-detect) completely offline—even in Airplane Mode—and VoiceGboard inserts the refined 2nd-pass transcript straight at your cursor.
+- A lightweight, draggable **floating offline microphone button** appears strictly while Gboard (the soft keyboard) is open, and disappears immediately when you dismiss Gboard with Back—even if the text field stays focused.
+- Tap to dictate in **mixed Persian + English** completely offline—even in Airplane Mode—and VoiceGboard inserts the refined 2nd-pass transcript straight at your cursor.
 
 ---
 
@@ -38,7 +38,7 @@ On stock Android, **Gboard hardcodes its built-in microphone button** to Google'
 </div>
 
 1. **Air-Gapped Setup & Settings** — TinyASR Persian v2 (`fa.tzf`), Silero VAD, and TinyPar are bundled inside the ~40 MB R8-shrunk APK and unpacked once on first launch—zero internet required.
-2. **Live Offline Streaming Over Gboard** — Tap the floating mic bubble to stream real-time captions in a compact dark RTL/LTR pill above your app, with a 1-tap `FA+EN` / `EN` / `AUTO` language chip, live audio meter, and configurable silence auto-stop (`0.8s` – `5.0s`).
+2. **Live Offline Streaming Over Gboard** — Tap the floating mic bubble to stream real-time captions in a compact dark RTL/LTR pill above your app, with live audio meter and configurable silence auto-stop (`0.8s` – `5.0s`).
 3. **Refined 2nd-Pass Text Insertion** — On stop (manual or silence auto-stop), TinyASR runs a full-context beam-search 2nd pass (`beam=4`) with punctuation & ZWNJ preservation and splices the result right at your cursor via Accessibility (with sensitive-clipboard `ACTION_PASTE` and copy fallbacks for apps that block direct editing).
 
 ---
@@ -71,7 +71,7 @@ All models are Apache-2.0 licensed from [`dkaraush/tinyasr`](https://github.com/
 flowchart LR
     A["Microphone<br/>16 kHz Mono PCM"] --> B["TinyAsrEngine<br/>(Big-Core Pinned Worker)"]
     B --> C["JNI Bridge<br/>libtinyasr_jni.so (ARM64)"]
-    C --> D["TinyASR Rust Core<br/>fa.tzf / en-ru-uk.tzf + VAD + TinyLID"]
+    C --> D["TinyASR Rust Core<br/>fa.tzf + Silero VAD + TinyPar"]
     D -- "Live Partial JSON" --> E["Floating Preview Pill<br/>(RTL/LTR Streaming UI)"]
     D -- "2nd-Pass Beam=4 Final" --> F["VoiceAccessibilityService"]
     F -- "1. ACTION_SET_TEXT at cursor" --> G["Active App / Gboard Field"]
@@ -151,7 +151,7 @@ VoiceGboard/
 ## Building from Source
 
 ### Via GitHub Actions (Recommended)
-Fork this repository and trigger **Actions → Build Offline VoiceGboard APK → Run workflow**. The pipeline caches TinyASR (`libtinyasr.a` + all 5 models) and Gradle packages, producing a verified, signed `VoiceGboard-arm64-offline.apk` in ~1.5–2 minutes.
+Fork this repository and trigger **Actions → Build Offline VoiceGboard APK → Run workflow**. The pipeline caches TinyASR (`libtinyasr.a` + models) and Gradle packages, producing a verified, signed `VoiceGboard-arm64-offline.apk` in ~1.5–2 minutes.
 
 ### Locally
 Requires JDK 17, Rust stable + `aarch64-linux-android` target, Android SDK 35, Build-Tools 35.0.0, CMake 3.22.1, and Android NDK 27:

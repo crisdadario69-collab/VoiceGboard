@@ -16,7 +16,6 @@ import android.os.PersistableBundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -46,10 +45,7 @@ class VoiceOverlayController(
     private val onInsertText: (String) -> Boolean
 ) : DictationListener {
 
-    // Use TYPE_ACCESSIBILITY_OVERLAY inside AccessibilityService so the floating mic
-    // draws reliably above Gboard/IME on Android 11–15 and survives closing the main app.
     private val overlayType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-
     private val uiContext: Context = createSafeOverlayContext(serviceContext, overlayType)
     private var activeWm: WindowManager = uiContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val serviceWm: WindowManager = serviceContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -60,14 +56,10 @@ class VoiceOverlayController(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var bubbleView: View? = null
-    private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleIcon: ImageView? = null
-    private var bubbleBadge: TextView? = null
 
     private var pillView: View? = null
-    private var pillParams: WindowManager.LayoutParams? = null
     private var statusLabel: TextView? = null
-    private var langChip: TextView? = null
     private var levelBar: ProgressBar? = null
     private var previewText: TextView? = null
     private var btnCopyFallback: ImageButton? = null
@@ -75,19 +67,13 @@ class VoiceOverlayController(
     private var lastFinalFallbackText: String? = null
     private var autoHidePillRunnable: Runnable? = null
 
-    fun isBubbleShowing(): Boolean = bubbleView != null
-
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     fun showBubble() {
         try {
-            if (bubbleView != null) {
-                refreshBadge()
-                return
-            }
+            if (bubbleView != null) return
 
             val view = LayoutInflater.from(uiContext).inflate(R.layout.overlay_mic_bubble, null)
             bubbleIcon = view.findViewById(R.id.bubbleIcon)
-            bubbleBadge = view.findViewById(R.id.bubbleBadge)
 
             val (screenW, screenH) = getScreenSize()
             val bubbleSize = dp(54)
@@ -99,7 +85,7 @@ class VoiceOverlayController(
             val params = WindowManager.LayoutParams(
                 bubbleSize,
                 bubbleSize,
-                resolveWindowType(),
+                overlayType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
@@ -166,8 +152,6 @@ class VoiceOverlayController(
 
             addViewResilient(view, params)
             bubbleView = view
-            bubbleParams = params
-            refreshBadge()
         } catch (_: Throwable) {
         }
     }
@@ -181,9 +165,7 @@ class VoiceOverlayController(
             }
         }
         bubbleView = null
-        bubbleParams = null
         bubbleIcon = null
-        bubbleBadge = null
     }
 
     fun hideAll() {
@@ -197,9 +179,7 @@ class VoiceOverlayController(
             }
         }
         bubbleView = null
-        bubbleParams = null
         bubbleIcon = null
-        bubbleBadge = null
     }
 
     fun resetPosition() {
@@ -208,11 +188,6 @@ class VoiceOverlayController(
             hideBubble()
             showBubble()
         }
-    }
-
-    fun refreshBadge() {
-        bubbleBadge?.text = "FA"
-        langChip?.text = "FA+EN"
     }
 
     private fun onBubbleTapped() {
@@ -249,15 +224,12 @@ class VoiceOverlayController(
 
             val view = LayoutInflater.from(uiContext).inflate(R.layout.overlay_preview_pill, null)
             statusLabel = view.findViewById(R.id.statusLabel)
-            langChip = view.findViewById(R.id.langChip)
             levelBar = view.findViewById(R.id.levelBar)
             previewText = view.findViewById(R.id.previewText)
             btnCopyFallback = view.findViewById(R.id.btnCopyFallback)
 
             val btnCancel = view.findViewById<ImageButton>(R.id.btnCancel)
             val btnDone = view.findViewById<ImageButton>(R.id.btnDone)
-
-            langChip?.text = "FA+EN"
 
             btnCancel.setOnClickListener {
                 vibrateShort()
@@ -291,7 +263,7 @@ class VoiceOverlayController(
             val params = WindowManager.LayoutParams(
                 pillWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                resolveWindowType(),
+                overlayType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
@@ -302,7 +274,6 @@ class VoiceOverlayController(
 
             addViewResilient(view, params)
             pillView = view
-            pillParams = params
             resetPillUi()
         } catch (_: Throwable) {
         }
@@ -312,7 +283,6 @@ class VoiceOverlayController(
         lastFinalFallbackText = null
         btnCopyFallback?.visibility = View.GONE
         levelBar?.progress = 0
-        langChip?.text = "FA+EN"
         statusLabel?.text = "Starting offline TinyASR..."
         previewText?.text = "Speak in Persian or English..."
         previewText?.setTextColor(ContextCompat.getColor(uiContext, R.color.text_secondary))
@@ -327,9 +297,7 @@ class VoiceOverlayController(
             }
         }
         pillView = null
-        pillParams = null
         statusLabel = null
-        langChip = null
         levelBar = null
         previewText = null
         btnCopyFallback = null
@@ -352,8 +320,7 @@ class VoiceOverlayController(
     override fun onStateChanged(state: DictationState, message: String) {
         statusLabel?.text = message
         when (state) {
-            DictationState.LOADING -> setBubbleRecordingVisual(true)
-            DictationState.LISTENING -> setBubbleRecordingVisual(true)
+            DictationState.LOADING, DictationState.LISTENING -> setBubbleRecordingVisual(true)
             DictationState.FINALIZING -> {
                 levelBar?.progress = 0
                 setBubbleRecordingVisual(false)
@@ -472,13 +439,6 @@ class VoiceOverlayController(
         }
     }
 
-    private fun resolveWindowType(): Int {
-        // TYPE_ACCESSIBILITY_OVERLAY works reliably in AccessibilityService above IME/Gboard
-        // without needing SYSTEM_ALERT_WINDOW. If SYSTEM_ALERT_WINDOW is explicitly granted
-        // and we ever need fallback, TYPE_ACCESSIBILITY_OVERLAY still takes priority.
-        return overlayType
-    }
-
     private fun addViewResilient(view: View, params: WindowManager.LayoutParams) {
         try {
             activeWm.addView(view, params)
@@ -488,7 +448,6 @@ class VoiceOverlayController(
         try {
             serviceWm.addView(view, params)
             activeWm = serviceWm
-            return
         } catch (_: Throwable) {
         }
     }

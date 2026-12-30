@@ -15,11 +15,9 @@ if [[ ! -f "$TINYASR_DIR/Cargo.toml" || ! -d "$TINYASR_DIR/src" ]]; then
   git -C "$TINYASR_DIR" checkout "$TINYASR_COMMIT"
 fi
 
-rm -rf "$ROOT_DIR/app/src/main/assets/models.pack.xz"
 mkdir -p "$MODELS_DIR"
 
-# Bundle ONLY Persian v2 (supports mixed FA+EN code-switching) + tiny VAD & paragraphing models
-# Dedicated English model (en-ru-uk.tzf) can be imported optionally inside the app via Android's file picker
+# Bundle TinyASR Persian v2 (supports mixed FA+EN code-switching) + Silero VAD + TinyPar
 MODELS=(
   "fa.tzf.gz"
   "silero_vad.onnx.gz"

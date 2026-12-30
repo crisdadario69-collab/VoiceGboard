@@ -12,8 +12,6 @@ class TinyAsrTranscriptAccumulator {
     private val committed = mutableListOf<TranscriptWord>()
     private var openWords = emptyList<TranscriptWord>()
     private var tailWords = emptyList<TranscriptWord>()
-    var sawEndOfUtterance: Boolean = false
-        private set
     var hadAnyWords: Boolean = false
         private set
 
@@ -51,12 +49,6 @@ class TinyAsrTranscriptAccumulator {
                         hadAnyWords = true
                     }
                 }
-                "eou" -> {
-                    val p = ev.optDouble("p", 0.0)
-                    if (p > 0.5 && hadAnyWords) {
-                        sawEndOfUtterance = true
-                    }
-                }
             }
         }
     }
@@ -79,7 +71,7 @@ class TinyAsrTranscriptAccumulator {
     }
 
     companion object {
-        fun parseWords(arr: JSONArray?): List<TranscriptWord> {
+        private fun parseWords(arr: JSONArray?): List<TranscriptWord> {
             if (arr == null || arr.length() == 0) return emptyList()
             val out = ArrayList<TranscriptWord>(arr.length())
             for (i in 0 until arr.length()) {
@@ -92,7 +84,7 @@ class TinyAsrTranscriptAccumulator {
             return out
         }
 
-        fun joinWords(words: List<TranscriptWord>): String {
+        private fun joinWords(words: List<TranscriptWord>): String {
             if (words.isEmpty()) return ""
             val sb = StringBuilder(words.size * 6)
             for (w in words) {
@@ -105,21 +97,6 @@ class TinyAsrTranscriptAccumulator {
                 sb.append(w.text)
             }
             return sb.toString()
-        }
-
-        fun parseFilePiecesJson(json: String?): String {
-            if (json.isNullOrBlank()) return ""
-            val outer = try {
-                JSONArray(json)
-            } catch (_: Exception) {
-                return ""
-            }
-            val allWords = mutableListOf<TranscriptWord>()
-            for (i in 0 until outer.length()) {
-                val piece = outer.optJSONArray(i) ?: continue
-                allWords.addAll(parseWords(piece))
-            }
-            return joinWords(allWords).trim()
         }
     }
 }

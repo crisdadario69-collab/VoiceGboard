@@ -6,7 +6,6 @@ object TinyAsrNative {
     }
 
     external fun nativePinBigCores(): Int
-    external fun nativeVersion(): Int
 
     external fun nativeLoadModel(
         asrPath: String,
@@ -32,27 +31,4 @@ object TinyAsrNative {
 
     external fun nativeSessionFinish(sessionHandle: Long): ByteArray?
     external fun nativeSessionFree(sessionHandle: Long)
-
-    external fun nativeTranscribeBuffer(
-        modelHandle: Long,
-        lang: String,
-        pcm: FloatArray,
-        count: Int,
-        beam: Int
-    ): ByteArray?
-
-    external fun nativeLoadLid(
-        lidPath: String,
-        vadPath: String,
-        threads: Int
-    ): Long
-
-    external fun nativeDetectLang(
-        lidHandle: Long,
-        pcm: FloatArray,
-        count: Int,
-        candidates: String
-    ): String?
-
-    external fun nativeFreeLid(handle: Long)
 }

@@ -278,7 +278,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="Always show floating mic (otherwise auto-shows with keyboard)"
+                android:text="Always show floating mic (otherwise only while keyboard is open)"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
 
